@@ -1,3 +1,3 @@
-# 1.1.6 shipped
+# 1.1.7 shipped
 
-Status: released (tag v1.1.6, TS zip in dist/, pushed)
+Bright mode 2× fuel drain. TS zip + tag v1.1.7.

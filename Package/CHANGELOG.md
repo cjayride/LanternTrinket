@@ -1,6 +1,10 @@
+# 1.1.7
+
+- **Bright** mode uses **2×** fuel drain (about 60 minutes per Surtling core at the pack's 120-minute fuel setting). Low is unchanged.
+
 # 1.1.6
 
-- Light key cycles **low** (current Hip Lantern brightness) → **bright** (stronger light) → **off**. Fuel drain is unchanged.
+- Light key cycles **low** (current Hip Lantern brightness) → **bright** (stronger light) → **off**.
 
 # 1.1.5
 

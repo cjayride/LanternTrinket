@@ -15,12 +15,13 @@ namespace Cjayride.LanternTrinket
     {
         public const string PluginGuid = "cjayride.LanternTrinket";
         public const string PluginName = "Lantern Trinket";
-        public const string PluginVersion = "1.1.6";
+        public const string PluginVersion = "1.1.7";
 
         public static ConfigEntry<bool> EnchantsOnlyWhileLit;
         public static ConfigEntry<string> SeneaLSlot;
         public static ConfigEntry<float> BrightIntensity;
         public static ConfigEntry<float> BrightRange;
+        public static ConfigEntry<float> BrightFuel;
         static Harmony _harmony;
         internal static BepInEx.Logging.ManualLogSource Log;
         static MethodInfo _resetCache;
@@ -51,11 +52,14 @@ namespace Cjayride.LanternTrinket
                     "Where the hip lantern sits in SeneaL UI. Key is a dungeon-key cell (wishbone and wisplight stay on Charm). Charm is the wisplight/wishbone cell.",
                     new AcceptableValueList<string>("Key", "Charm", "Belt", "Trinket", "Head", "Cape", "Chest", "Legs")));
             BrightIntensity = Config.Bind("Light", "Bright intensity scale", 2f,
-                new ConfigDescription("Multiplier on Hip Lantern intensity for the bright setting. Fuel is unchanged.",
+                new ConfigDescription("Multiplier on Hip Lantern intensity for the bright setting.",
                     new AcceptableValueRange<float>(1f, 4f)));
             BrightRange = Config.Bind("Light", "Bright range scale", 1.6f,
-                new ConfigDescription("Multiplier on Hip Lantern range for the bright setting. Fuel is unchanged.",
+                new ConfigDescription("Multiplier on Hip Lantern range for the bright setting.",
                     new AcceptableValueRange<float>(1f, 3f)));
+            BrightFuel = Config.Bind("Light", "Bright fuel scale", 2f,
+                new ConfigDescription("Fuel drain multiplier while the lantern is on bright. Low uses Hip Lantern's normal drain. With Fuel minutes 120, bright lasts about 60 minutes per core.",
+                    new AcceptableValueRange<float>(1f, 5f)));
             _harmony = new Harmony(PluginGuid);
             Log = Logger;
             _harmony.PatchAll();
@@ -1672,7 +1676,26 @@ namespace Cjayride.LanternTrinket
                 harmony.Patch(publish, prefix: new HarmonyMethod(typeof(Brightness), nameof(BeforeCue)));
             }
 
+            MethodInfo drain = AccessTools.Method(typeof(Humanoid), "DrainEquipedItemDurability");
+            if (drain != null)
+            {
+                harmony.Patch(drain, prefix: new HarmonyMethod(typeof(Brightness), nameof(BeforeDrain))
+                {
+                    priority = Priority.Last
+                });
+            }
+
             _applied = true;
+        }
+
+        static void BeforeDrain(ItemDrop.ItemData item, ref float dt)
+        {
+            if (dt <= 0f || !Lit.IsLantern(item) || Get(item) < 2)
+            {
+                return;
+            }
+
+            dt *= Plugin.BrightFuel != null ? Plugin.BrightFuel.Value : 2f;
         }
 
         public static int Get(ItemDrop.ItemData item)
