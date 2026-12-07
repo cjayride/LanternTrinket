@@ -24,7 +24,8 @@ Lantern Trinket integrates **Hip Lantern**, **SeneaL UI**, and **EpicLoot** so y
 ### 💡 Light Controls & Feedback
 
 - Equipping the lantern leaves its light off until you press **H**.
-- A side message displays **Lantern on** or **Lantern off** when the light state changes.
+- Press **H** to cycle **low** (current brightness) → **bright** → **off**. Fuel use does not change.
+- A side message displays **Lantern low**, **Lantern bright**, or **Lantern off** when the light state changes.
 - Turning the light on plays a quiet audio cue instead of the default fire burst.
 - The lantern tooltip and equip message display the current Hip Lantern controls for light and heat.
 - **Light must be on for EpicLoot magic to work.**
@@ -33,7 +34,7 @@ Lantern Trinket integrates **Hip Lantern**, **SeneaL UI**, and **EpicLoot** so y
 
 | Action | Key |
 |---|---|
-| Toggle light | `H` |
+| Cycle low / bright / off | `H` |
 | Toggle heat | `LeftAlt + H` |
 
 The heat shortcut can be changed in Hip Lantern's configuration.

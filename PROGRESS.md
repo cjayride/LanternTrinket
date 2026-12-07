@@ -1,3 +1,3 @@
-# 1.1.5 shipped
+# 1.1.6 shipped
 
-Status: released (git tag + zip + beta configs).
+Status: released (tag v1.1.6, TS zip in dist/, pushed)

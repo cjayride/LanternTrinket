@@ -1,3 +1,7 @@
+# 1.1.6
+
+- Light key cycles **low** (current Hip Lantern brightness) → **bright** (stronger light) → **off**. Fuel drain is unchanged.
+
 # 1.1.5
 
 - Hip lantern default SeneaL cell is **Key** (Charm stays for Wishbone + Wisplight).

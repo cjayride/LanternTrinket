@@ -15,10 +15,12 @@ namespace Cjayride.LanternTrinket
     {
         public const string PluginGuid = "cjayride.LanternTrinket";
         public const string PluginName = "Lantern Trinket";
-        public const string PluginVersion = "1.1.5";
+        public const string PluginVersion = "1.1.6";
 
         public static ConfigEntry<bool> EnchantsOnlyWhileLit;
         public static ConfigEntry<string> SeneaLSlot;
+        public static ConfigEntry<float> BrightIntensity;
+        public static ConfigEntry<float> BrightRange;
         static Harmony _harmony;
         internal static BepInEx.Logging.ManualLogSource Log;
         static MethodInfo _resetCache;
@@ -38,6 +40,7 @@ namespace Cjayride.LanternTrinket
         static Player _repairPlayer;
         internal static bool HideLanternMagic;
         internal static bool InstantLanternEquip;
+        internal static bool ForceLightOff;
 
         private void Awake()
         {
@@ -47,6 +50,12 @@ namespace Cjayride.LanternTrinket
                 new ConfigDescription(
                     "Where the hip lantern sits in SeneaL UI. Key is a dungeon-key cell (wishbone and wisplight stay on Charm). Charm is the wisplight/wishbone cell.",
                     new AcceptableValueList<string>("Key", "Charm", "Belt", "Trinket", "Head", "Cape", "Chest", "Legs")));
+            BrightIntensity = Config.Bind("Light", "Bright intensity scale", 2f,
+                new ConfigDescription("Multiplier on Hip Lantern intensity for the bright setting. Fuel is unchanged.",
+                    new AcceptableValueRange<float>(1f, 4f)));
+            BrightRange = Config.Bind("Light", "Bright range scale", 1.6f,
+                new ConfigDescription("Multiplier on Hip Lantern range for the bright setting. Fuel is unchanged.",
+                    new AcceptableValueRange<float>(1f, 3f)));
             _harmony = new Harmony(PluginGuid);
             Log = Logger;
             _harmony.PatchAll();
@@ -119,6 +128,7 @@ namespace Cjayride.LanternTrinket
         static void TryPatchMods()
         {
             LightToggled.Apply(_harmony);
+            Brightness.Apply(_harmony);
             QuietEnchantCue.Apply(_harmony);
             HideDarkLanternMagic.Apply(_harmony);
             HipSlot.Apply(_harmony);
@@ -181,7 +191,7 @@ namespace Cjayride.LanternTrinket
             _sawLight = on;
             HideLanternMagic = !on;
             Lit.ResetMagicTotals(player);
-            player.Message(MessageHud.MessageType.TopLeft, on ? "Lantern on (EpicLoot active)" : "Lantern off — press " + Keys.Light() + " for light");
+            player.Message(MessageHud.MessageType.TopLeft, on ? Brightness.OnHint(item) : "Lantern off — press " + Keys.Light() + " for light");
         }
 
         internal static void StartDark(Player player, ItemDrop.ItemData item)
@@ -203,6 +213,7 @@ namespace Cjayride.LanternTrinket
 
             try
             {
+                ForceLightOff = true;
                 _two[0] = item;
                 _two[1] = false;
                 _setLight?.Invoke(null, _two);
@@ -217,10 +228,15 @@ namespace Cjayride.LanternTrinket
             catch (Exception)
             {
             }
+            finally
+            {
+                ForceLightOff = false;
+            }
 
             _haveLight = true;
             _sawLight = false;
             HideLanternMagic = EnchantsOnlyWhileLit == null || EnchantsOnlyWhileLit.Value;
+            Brightness.Set(item, 0);
             if (player != null)
             {
                 player.Message(MessageHud.MessageType.TopLeft, Keys.EquipHint());
@@ -1620,6 +1636,191 @@ namespace Cjayride.LanternTrinket
         }
     }
 
+    internal static class Brightness
+    {
+        const string Key = "LanternTrinketBrightness";
+        static bool _applied;
+        static FieldInfo _mainLight;
+        static FieldInfo _spotLight;
+        static FieldInfo _flicker;
+        static FieldInfo _lod;
+        static FieldInfo _character;
+
+        public static void Apply(Harmony harmony)
+        {
+            if (_applied || harmony == null)
+            {
+                return;
+            }
+
+            MethodInfo setLight = Mods.Method("HipLantern.LanternItem", "SetLightEnabled");
+            MethodInfo update = Mods.Method("HipLantern.LanternLightController", "Update");
+            MethodInfo publish = Mods.Method("HipLantern.LanternLightController", "PublishSwitchEffect");
+            if (setLight == null)
+            {
+                return;
+            }
+
+            harmony.Patch(setLight, prefix: new HarmonyMethod(typeof(Brightness), nameof(BeforeSet)));
+            if (update != null)
+            {
+                harmony.Patch(update, postfix: new HarmonyMethod(typeof(Brightness), nameof(AfterVisual)));
+            }
+
+            if (publish != null)
+            {
+                harmony.Patch(publish, prefix: new HarmonyMethod(typeof(Brightness), nameof(BeforeCue)));
+            }
+
+            _applied = true;
+        }
+
+        public static int Get(ItemDrop.ItemData item)
+        {
+            if (item?.m_customData != null && item.m_customData.TryGetValue(Key, out string raw)
+                && int.TryParse(raw, out int level))
+            {
+                return level;
+            }
+
+            return Lit.LightOn(item) ? 1 : 0;
+        }
+
+        public static void Set(ItemDrop.ItemData item, int level)
+        {
+            if (item?.m_customData == null)
+            {
+                return;
+            }
+
+            if (level <= 0)
+            {
+                item.m_customData.Remove(Key);
+                return;
+            }
+
+            item.m_customData[Key] = level.ToString();
+        }
+
+        public static string OnHint(ItemDrop.ItemData item)
+        {
+            return Get(item) >= 2 ? "Lantern bright (EpicLoot active)" : "Lantern low (EpicLoot active)";
+        }
+
+        static bool BeforeSet(ItemDrop.ItemData item, ref bool enabled, ref bool __result)
+        {
+            if (!Lit.IsLantern(item))
+            {
+                return true;
+            }
+
+            if (Plugin.ForceLightOff)
+            {
+                Set(item, 0);
+                return true;
+            }
+
+            if (enabled)
+            {
+                if (Get(item) != 2)
+                {
+                    Set(item, 1);
+                }
+
+                return true;
+            }
+
+            if (Lit.LightOn(item) && Get(item) != 2)
+            {
+                Set(item, 2);
+                __result = true;
+                Player player = Player.m_localPlayer;
+                if (player != null)
+                {
+                    player.Message(MessageHud.MessageType.TopLeft, "Lantern bright (EpicLoot active)");
+                }
+
+                return false;
+            }
+
+            Set(item, 0);
+            return true;
+        }
+
+        static void BeforeCue(Player player, ref int variant)
+        {
+            if (variant != 1)
+            {
+                return;
+            }
+
+            ItemDrop.ItemData item = Lit.EquippedLantern(player);
+            if (Get(item) >= 2)
+            {
+                variant = 0;
+            }
+        }
+
+        static void AfterVisual(MonoBehaviour __instance)
+        {
+            Bind(__instance.GetType());
+            Character character = _character == null ? null : _character.GetValue(__instance) as Character;
+            Player player = character as Player;
+            if (player == null)
+            {
+                return;
+            }
+
+            ItemDrop.ItemData item = Lit.EquippedLantern(player);
+            if (Get(item) < 2)
+            {
+                return;
+            }
+
+            float intensity = Plugin.BrightIntensity != null ? Plugin.BrightIntensity.Value : 2f;
+            float range = Plugin.BrightRange != null ? Plugin.BrightRange.Value : 1.6f;
+            ScaleLight(_mainLight == null ? null : _mainLight.GetValue(__instance) as Light, intensity, range);
+            ScaleLight(_spotLight == null ? null : _spotLight.GetValue(__instance) as Light, intensity, range);
+            object flicker = _flicker == null ? null : _flicker.GetValue(__instance);
+            if (flicker is LightFlicker lightFlicker)
+            {
+                lightFlicker.m_baseIntensity *= intensity;
+            }
+
+            object lod = _lod == null ? null : _lod.GetValue(__instance);
+            if (lod is LightLod lightLod)
+            {
+                lightLod.m_baseRange *= range;
+                lightLod.m_lightDistance *= range;
+            }
+        }
+
+        static void ScaleLight(Light light, float intensity, float range)
+        {
+            if (light == null)
+            {
+                return;
+            }
+
+            light.intensity *= intensity;
+            light.range *= range;
+        }
+
+        static void Bind(Type type)
+        {
+            if (_mainLight != null || type == null)
+            {
+                return;
+            }
+
+            _mainLight = AccessTools.Field(type, "m_mainLight");
+            _spotLight = AccessTools.Field(type, "m_spotLight");
+            _flicker = AccessTools.Field(type, "m_mainLightFlicker");
+            _lod = AccessTools.Field(type, "m_mainLightLod");
+            _character = AccessTools.Field(type, "m_character");
+        }
+    }
+
     internal static class LightToggled
     {
         static bool _applied;
@@ -1940,7 +2141,7 @@ namespace Cjayride.LanternTrinket
 
         public static string EquipHint()
         {
-            return "Lantern off — " + Light() + ": light (" + LightHint + "), " + Heat() + ": heat";
+            return "Lantern off — " + Light() + ": low / bright / off (" + LightHint + "), " + Heat() + ": heat";
         }
 
         public static void AppendTooltip(ItemDrop.ItemData item, ref string text)
@@ -1950,7 +2151,7 @@ namespace Cjayride.LanternTrinket
                 return;
             }
 
-            text += "\n\n<color=#ffc078>Press " + Light() + " to turn on light (" + LightHint + ")</color>\n<color=#ff9e7a>Press " + Heat() + " to turn on heat</color>";
+            text += "\n\n<color=#ffc078>Press " + Light() + " to cycle low / bright / off (" + LightHint + ")</color>\n<color=#ff9e7a>Press " + Heat() + " to turn on heat</color>";
         }
 
         static string Read(ref FieldInfo field, ref PropertyInfo value, ref object cached, ref string text, string configName, string fallback)
