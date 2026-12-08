@@ -1,3 +1,10 @@
+# 1.1.8
+
+- Login after updating no longer lets SeneaL dump the hip lantern on the ground (vanished from key slot and bag). Lantern is a valid key-cell item sooner; world-drops from that cell are blocked.
+- Stop rewriting Hip Lantern inventory data on every login repair tick.
+- Refuel/repair crafts copy all item customData (EpicLoot enchants) onto the result and re-equip on the hip when needed.
+- Lower default bright light multipliers (1.5 intensity / 1.35 range).
+
 # 1.1.7
 
 - **Bright** mode uses **2×** fuel drain (about 60 minutes per Surtling core at the pack's 120-minute fuel setting). Low is unchanged.

@@ -1,3 +1,3 @@
-# 1.1.7 shipped
+# 1.1.8 release
 
-Bright mode 2× fuel drain. TS zip + tag v1.1.7.
+Version corrected from premature 1.1.9. TS zip + v1.1.8 tag.

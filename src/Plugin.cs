@@ -15,7 +15,7 @@ namespace Cjayride.LanternTrinket
     {
         public const string PluginGuid = "cjayride.LanternTrinket";
         public const string PluginName = "Lantern Trinket";
-        public const string PluginVersion = "1.1.7";
+        public const string PluginVersion = "1.1.8";
 
         public static ConfigEntry<bool> EnchantsOnlyWhileLit;
         public static ConfigEntry<string> SeneaLSlot;
@@ -51,10 +51,10 @@ namespace Cjayride.LanternTrinket
                 new ConfigDescription(
                     "Where the hip lantern sits in SeneaL UI. Key is a dungeon-key cell (wishbone and wisplight stay on Charm). Charm is the wisplight/wishbone cell.",
                     new AcceptableValueList<string>("Key", "Charm", "Belt", "Trinket", "Head", "Cape", "Chest", "Legs")));
-            BrightIntensity = Config.Bind("Light", "Bright intensity scale", 2f,
+            BrightIntensity = Config.Bind("Light", "Bright intensity scale", 1.5f,
                 new ConfigDescription("Multiplier on Hip Lantern intensity for the bright setting.",
                     new AcceptableValueRange<float>(1f, 4f)));
-            BrightRange = Config.Bind("Light", "Bright range scale", 1.6f,
+            BrightRange = Config.Bind("Light", "Bright range scale", 1.35f,
                 new ConfigDescription("Multiplier on Hip Lantern range for the bright setting.",
                     new AcceptableValueRange<float>(1f, 3f)));
             BrightFuel = Config.Bind("Light", "Bright fuel scale", 2f,
@@ -131,6 +131,7 @@ namespace Cjayride.LanternTrinket
 
         static void TryPatchMods()
         {
+            CountLanternAsCharm.Apply(_harmony);
             LightToggled.Apply(_harmony);
             Brightness.Apply(_harmony);
             QuietEnchantCue.Apply(_harmony);
@@ -145,17 +146,12 @@ namespace Cjayride.LanternTrinket
                 return;
             }
 
-            MethodInfo isCharm = Mods.Method("SeneaLUI.Inv.Slots", "IsCharm");
-            MethodInfo slotFor = Mods.Method("SeneaLUI.Inv.Slots", "SlotFor");
-            MethodInfo isKey = Mods.Method("SeneaLUI.Inv.Slots", "IsKey");
-            if (isCharm == null || slotFor == null || isKey == null)
+            CountLanternAsCharm.Apply(_harmony);
+            if (!CountLanternAsCharm.Ready)
             {
                 return;
             }
 
-            _harmony.Patch(isCharm, postfix: new HarmonyMethod(typeof(CountLanternAsCharm), nameof(CountLanternAsCharm.Postfix)));
-            _harmony.Patch(slotFor, postfix: new HarmonyMethod(typeof(CountLanternAsCharm), nameof(CountLanternAsCharm.Slot)));
-            _harmony.Patch(isKey, postfix: new HarmonyMethod(typeof(CountLanternAsCharm), nameof(CountLanternAsCharm.AsKey)));
             _wispPatched = true;
             Player player = Player.m_localPlayer;
             ItemDrop.ItemData lantern = player == null ? null : Lit.EquippedLantern(player);
@@ -736,6 +732,11 @@ namespace Cjayride.LanternTrinket
             Evict(inventory, item);
         }
 
+        public static void ParkInBag(Inventory inventory, ItemDrop.ItemData item)
+        {
+            ToMain(inventory, item);
+        }
+
         static void ToMain(Inventory inventory, ItemDrop.ItemData item)
         {
             if (_findMain == null)
@@ -1275,6 +1276,7 @@ namespace Cjayride.LanternTrinket
         static FieldInfo _slotType;
         static MethodInfo _patchItems;
         static bool _typePatched;
+        static bool _inventoryPatched;
 
         public static void Bind(Type plugin)
         {
@@ -1372,6 +1374,17 @@ namespace Cjayride.LanternTrinket
                 }
             }
 
+            PatchInventoryOnce();
+            ReleaseNecklace(player);
+        }
+
+        internal static void PatchInventoryOnce()
+        {
+            if (_inventoryPatched)
+            {
+                return;
+            }
+
             if (_patchItems == null)
             {
                 _patchItems = Mods.Method("HipLantern.LanternItem", "PatchLanternItemOnConfigChange");
@@ -1380,12 +1393,11 @@ namespace Cjayride.LanternTrinket
             try
             {
                 _patchItems?.Invoke(null, null);
+                _inventoryPatched = true;
             }
             catch (Exception)
             {
             }
-
-            ReleaseNecklace(player);
         }
 
         public static void ReleaseNecklace(Player player)
@@ -1443,6 +1455,72 @@ namespace Cjayride.LanternTrinket
             {
                 item.m_shared.m_itemType = (ItemDrop.ItemData.ItemType)CustomType;
             }
+        }
+    }
+
+    // Refuel/repair crafting removes the upgrade item and spawns a fresh HipLantern stack entry.
+    // Hip Lantern only merges customData on brand-new crafts, so EpicLoot enchants were lost
+    // (and the hip reference cleared) after refuel.
+    [HarmonyPatch(typeof(InventoryGui), "DoCrafting")]
+    internal static class LanternCraftKeep
+    {
+        static Dictionary<string, string> _savedCustom;
+        static Vector2i _savedPos;
+        static int _savedVariant;
+        static bool _wasWorn;
+
+        [HarmonyPriority(Priority.First)]
+        static void Prefix(InventoryGui __instance)
+        {
+            _savedCustom = null;
+            ItemDrop.ItemData upgrade = __instance == null ? null : __instance.m_craftUpgradeItem;
+            Recipe recipe = __instance == null ? null : __instance.m_craftRecipe;
+            if (upgrade == null || recipe == null || !Lit.IsLantern(upgrade) || !Lit.IsLanternRecipe(recipe))
+            {
+                return;
+            }
+
+            Player player = Player.m_localPlayer;
+            _savedPos = upgrade.m_gridPos;
+            _savedVariant = upgrade.m_variant;
+            _savedCustom = Lit.CopyCustom(upgrade);
+            _wasWorn = player != null && Lit.EquippedLantern(player) == upgrade;
+        }
+
+        [HarmonyPriority(Priority.Last)]
+        static void Postfix()
+        {
+            if (_savedCustom == null || _savedCustom.Count == 0)
+            {
+                return;
+            }
+
+            Player player = Player.m_localPlayer;
+            Inventory inventory = player == null ? null : player.GetInventory();
+            ItemDrop.ItemData item = Lit.FindLanternAt(inventory, _savedPos, _savedVariant);
+            if (item == null)
+            {
+                Plugin.Log.LogWarning("Hip lantern craft finished but no lantern was found at the expected cell; check the ground nearby.");
+                _savedCustom = null;
+                return;
+            }
+
+            Lit.MergeCustom(item, _savedCustom);
+            if (_wasWorn && player != null)
+            {
+                Plugin.InstantLanternEquip = true;
+                try
+                {
+                    WispSlot.Move(player, item);
+                    player.EquipItem(item, false);
+                }
+                finally
+                {
+                    Plugin.InstantLanternEquip = false;
+                }
+            }
+
+            _savedCustom = null;
         }
     }
 
@@ -1636,7 +1714,31 @@ namespace Cjayride.LanternTrinket
             }
 
             Plugin.HideLanternMagic = false;
-            WispSlot.OnUnequip(player, item);
+            if (!Plugin.InstantLanternEquip)
+            {
+                WispSlot.OnUnequip(player, item);
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(Humanoid), nameof(Humanoid.DropItem))]
+    internal static class KeepLanternInBag
+    {
+        static bool Prefix(Inventory inventory, ItemDrop.ItemData item)
+        {
+            if (!Lit.IsLantern(item) || inventory == null)
+            {
+                return true;
+            }
+
+            if (!WispSlot.DropWaits(inventory, item.m_gridPos.x, item.m_gridPos.y))
+            {
+                return true;
+            }
+
+            WispSlot.ParkInBag(inventory, item);
+            Plugin.Log.LogWarning("Stopped SeneaL from dumping the hip lantern on the ground. It stays in your inventory.");
+            return false;
         }
     }
 
@@ -1800,8 +1902,8 @@ namespace Cjayride.LanternTrinket
                 return;
             }
 
-            float intensity = Plugin.BrightIntensity != null ? Plugin.BrightIntensity.Value : 2f;
-            float range = Plugin.BrightRange != null ? Plugin.BrightRange.Value : 1.6f;
+            float intensity = Plugin.BrightIntensity != null ? Plugin.BrightIntensity.Value : 1.5f;
+            float range = Plugin.BrightRange != null ? Plugin.BrightRange.Value : 1.35f;
             ScaleLight(_mainLight == null ? null : _mainLight.GetValue(__instance) as Light, intensity, range);
             ScaleLight(_spotLight == null ? null : _spotLight.GetValue(__instance) as Light, intensity, range);
             object flicker = _flicker == null ? null : _flicker.GetValue(__instance);
@@ -1879,6 +1981,46 @@ namespace Cjayride.LanternTrinket
 
     internal static class CountLanternAsCharm
     {
+        static bool _ready;
+
+        public static bool Ready => _ready;
+
+        public static void Apply(Harmony harmony)
+        {
+            if (_ready || harmony == null)
+            {
+                return;
+            }
+
+            MethodInfo isCharm = Mods.Method("SeneaLUI.Inv.Slots", "IsCharm");
+            MethodInfo slotFor = Mods.Method("SeneaLUI.Inv.Slots", "SlotFor");
+            MethodInfo isKey = Mods.Method("SeneaLUI.Inv.Slots", "IsKey");
+            MethodInfo fits = Mods.Method("SeneaLUI.Inv.Slots", "Fits");
+            if (isCharm == null || slotFor == null || isKey == null || fits == null)
+            {
+                return;
+            }
+
+            harmony.Patch(isCharm, postfix: new HarmonyMethod(typeof(CountLanternAsCharm), nameof(Postfix)));
+            harmony.Patch(slotFor, postfix: new HarmonyMethod(typeof(CountLanternAsCharm), nameof(Slot)));
+            harmony.Patch(isKey, postfix: new HarmonyMethod(typeof(CountLanternAsCharm), nameof(AsKey)));
+            harmony.Patch(fits, postfix: new HarmonyMethod(typeof(CountLanternAsCharm), nameof(Fits)));
+            _ready = true;
+        }
+
+        public static void Fits(Inventory inv, ItemDrop.ItemData item, int x, int y, ref bool __result)
+        {
+            if (__result || !Lit.IsLantern(item) || inv == null)
+            {
+                return;
+            }
+
+            if (WispSlot.KeyChosen() && WispSlot.DropWaits(inv, x, y))
+            {
+                __result = true;
+            }
+        }
+
         public static void Postfix(ItemDrop.ItemData item, ref bool __result)
         {
             if (WispSlot.CharmChosen() && Lit.IsLantern(item))
@@ -1992,6 +2134,100 @@ namespace Cjayride.LanternTrinket
         static MethodInfo _equipped;
         static readonly object[] _one = new object[1];
         static bool _lookedUp;
+
+        public static bool IsLanternRecipe(Recipe recipe)
+        {
+            if (recipe?.m_item == null)
+            {
+                return false;
+            }
+
+            if (recipe.m_item.name == "HipLantern")
+            {
+                return true;
+            }
+
+            return IsLantern(recipe.m_item.m_itemData);
+        }
+
+        public static Dictionary<string, string> CopyCustom(ItemDrop.ItemData item)
+        {
+            Dictionary<string, string> copy = new Dictionary<string, string>();
+            if (item?.m_customData == null)
+            {
+                return copy;
+            }
+
+            foreach (KeyValuePair<string, string> pair in item.m_customData)
+            {
+                if (!string.IsNullOrEmpty(pair.Value))
+                {
+                    copy[pair.Key] = pair.Value;
+                }
+            }
+
+            return copy;
+        }
+
+        public static void MergeCustom(ItemDrop.ItemData item, Dictionary<string, string> from)
+        {
+            if (item == null || from == null || from.Count == 0)
+            {
+                return;
+            }
+
+            if (item.m_customData == null)
+            {
+                item.m_customData = new Dictionary<string, string>();
+            }
+
+            foreach (KeyValuePair<string, string> pair in from)
+            {
+                item.m_customData[pair.Key] = pair.Value;
+            }
+        }
+
+        public static ItemDrop.ItemData FindLanternAt(Inventory inventory, Vector2i pos, int variant)
+        {
+            if (inventory == null)
+            {
+                return null;
+            }
+
+            if (pos.x >= 0)
+            {
+                ItemDrop.ItemData at = inventory.GetItemAt(pos.x, pos.y);
+                if (IsLantern(at))
+                {
+                    return at;
+                }
+            }
+
+            List<ItemDrop.ItemData> items = inventory.m_inventory;
+            if (items == null)
+            {
+                return null;
+            }
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                ItemDrop.ItemData item = items[i];
+                if (IsLantern(item) && item.m_variant == variant)
+                {
+                    return item;
+                }
+            }
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (IsLantern(items[i]))
+                {
+                    return items[i];
+                }
+            }
+
+            return null;
+        }
 
         public static bool IsLantern(ItemDrop.ItemData item)
         {
